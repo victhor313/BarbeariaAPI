@@ -17,7 +17,7 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 app.UseCors();
 
-string conexaoString = "Server=127.0.0.1;Database=BarbeariaTechh;Uid=root;Pwd=58935832Vv.;Port=3306;";
+string conexaoString = "Server=127.0.0.1;Database=BarbeariaTechh;Uid=root;Pwd=;Port=3306;";
 
 app.MapGet("/", () => "Servidor da Barbearia funcionando! 🚀");
 
