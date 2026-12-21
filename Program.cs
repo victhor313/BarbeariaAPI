@@ -17,7 +17,11 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 app.UseCors();
 
-string conexaoString = "Server=127.0.0.1;Database=BarbeariaTechh;Uid=root;Pwd=;Port=3306;";
+// A string de conexão vem da configuração (user-secrets, variável de ambiente
+// ConnectionStrings__Barbearia ou appsettings local), nunca fixa no código.
+string conexaoString = builder.Configuration.GetConnectionString("Barbearia")
+    ?? throw new InvalidOperationException(
+        "Connection string 'Barbearia' não configurada. Veja a seção 'Como executar' do README.");
 
 app.MapGet("/", () => "Servidor da Barbearia funcionando! 🚀");
 
@@ -48,16 +52,17 @@ app.MapPost("/api/cadastrar", (Cliente novoCliente) =>
                 }
             }
 
-            // Query de inserção ajustada para a tabela 'clientes' e incluindo a senha
-            string query = "INSERT INTO clientes (nome, cpf, telefone, email, senha) VALUES (@nome, @cpf, @telefone, @email, @senha)";
+            // Grava apenas o hash BCrypt da senha (o salt já vai embutido no hash)
+            string senhaHash = BCrypt.Net.BCrypt.HashPassword(novoCliente.Senha);
+
+            string query = "INSERT INTO clientes (nome, telefone, email, senha_hash) VALUES (@nome, @telefone, @email, @senha_hash)";
 
             using (MySqlCommand cmd = new MySqlCommand(query, conn))
             {
                 cmd.Parameters.AddWithValue("@nome", novoCliente.Nome);
-                cmd.Parameters.AddWithValue("@cpf", novoCliente.Cpf);
                 cmd.Parameters.AddWithValue("@telefone", novoCliente.Telefone);
                 cmd.Parameters.AddWithValue("@email", novoCliente.Email);
-                cmd.Parameters.AddWithValue("@senha", novoCliente.Senha); // Mapeado corretamente agora
+                cmd.Parameters.AddWithValue("@senha_hash", senhaHash);
 
                 cmd.ExecuteNonQuery();
             }
@@ -80,24 +85,25 @@ app.MapPost("/api/login", (LoginCliente dadosLogin) =>
         {
             conn.Open();
 
-            string queryLogin = @"SELECT id_cliente, nome, telefone, email 
-                                  FROM clientes 
-                                  WHERE (email = @usuario OR telefone = @usuario) 
-                                  AND senha = @senha";
+            // Busca o cliente pelo e-mail ou telefone e compara a senha com o hash salvo
+            string queryLogin = @"SELECT id_cliente, nome, telefone, email, senha_hash
+                                  FROM clientes
+                                  WHERE email = @usuario OR telefone = @usuario";
 
             using (MySqlCommand cmd = new MySqlCommand(queryLogin, conn))
             {
                 cmd.Parameters.AddWithValue("@usuario", dadosLogin.Usuario);
-                cmd.Parameters.AddWithValue("@senha", dadosLogin.Senha);
 
                 using (MySqlDataReader reader = cmd.ExecuteReader())
                 {
-                    if (reader.Read())
+                    if (reader.Read()
+                        && !reader.IsDBNull(reader.GetOrdinal("senha_hash"))
+                        && BCrypt.Net.BCrypt.Verify(dadosLogin.Senha, reader.GetString("senha_hash")))
                     {
                         return Results.Ok(new
                         {
                             Nome = reader.GetString("nome"),
-                            Email = reader.GetString("email"),
+                            Email = reader.IsDBNull(reader.GetOrdinal("email")) ? null : reader.GetString("email"),
                             Mensagem = "Login efetuado com sucesso!"
                         });
                     }
@@ -113,11 +119,6 @@ app.MapPost("/api/login", (LoginCliente dadosLogin) =>
     }
 });
 
-app.Run("http://localhost:5151");
-
-
-public record Cliente(string Nome, string Cpf, string Telefone, string Email, string Senha);
-public record LoginCliente(string Usuario, string Senha);
 
 // ==========================================
 // ROTAS DE BARBEIROS
@@ -193,15 +194,16 @@ app.MapPost("/api/barbeiros", (Barbeiros novoFuncionario) =>
     }
 });
 
-// Inicializa o servidor na porta oficial do seu projeto
-app.Run();
+// Inicializa o servidor na porta oficial do projeto
+app.Run("http://localhost:5151");
 
 
 // ==================================================================
 // MODELOS E CLASSES
 // ==================================================================
 
-public record Cliente(string Nome, string Cpf, string Telefone, string Email);
+public record Cliente(string Nome, string Telefone, string Email, string Senha);
+public record LoginCliente(string Usuario, string Senha);
 
 public class Barbeiros
 {
